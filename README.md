@@ -7,7 +7,7 @@ filtering improves it.
 
 | File | Purpose |
 |---|---|
-| `evaluate.py` | The harness — runs the question set, scores it, writes comparison tables |
+| `evaluate.py` | The harness - runs the question set, scores it, writes comparison tables |
 | `gold_set.csv` | 40 test questions across 3 categories |
 | `pipeline_adapter.py` | Interface to the retrieval pipeline. Includes a mock fallback so evaluation runs before the pipeline is ready. |
 
@@ -19,8 +19,8 @@ python evaluate.py --gold gold_set.csv --ablate    # sweeps top-k = 3, 5, 8
 ```
 
 Outputs to `results/`:
-- `metrics.csv` / `metrics.md` — the comparison table
-- `raw_filtered.json` / `raw_unfiltered.json` — every question, every retrieved chunk
+- `metrics.csv` / `metrics.md` - the comparison table
+- `raw_filtered.json` / `raw_unfiltered.json` - every question, every retrieved chunk
 
 ## The metrics
 
