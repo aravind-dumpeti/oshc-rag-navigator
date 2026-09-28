@@ -50,7 +50,3 @@ Ground truth annotation in progress. `reference_pages` and `expected_answer`
 are empty until the policy PDFs are read. `retrieval_hit_rate` reports 0% until
 then - expected, not a bug.
 
-## Note
-
-Built with AI assistance (Claude) as a scaffold, then adapted. Declared on the
-Bounded Use of AI form.
