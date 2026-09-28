@@ -1,0 +1,41 @@
+qid,question,provider,answerable,reference_chunk_ids,reference_pages,expected_answer,category
+N01,Do I have to pay anything when I visit a GP?,medibank,TRUE,,,,normal
+N02,Is an ambulance covered if I call 000 in an emergency?,allianz,TRUE,,,,normal
+N03,How do I claim my money back after paying a doctor myself?,bupa,TRUE,,,,normal
+N04,What happens if I go to a hospital emergency department?,medibank,TRUE,,,,normal
+N05,Are blood tests and pathology covered if my doctor orders them?,allianz,TRUE,,,,normal
+N06,Do I need a referral from a GP before seeing a specialist?,bupa,TRUE,,,,normal
+N07,Am I covered for x-rays MRI and other scans?,medibank,TRUE,,,,normal
+N08,Is my cover still valid if I travel to another Australian state?,allianz,TRUE,,,,normal
+N09,What happens to my policy if I defer or suspend my studies?,bupa,TRUE,,,,normal
+N10,Can I add my partner or child to my policy?,medibank,TRUE,,,,normal
+N11,Is mental health treatment or counselling covered?,allianz,TRUE,,,,normal
+N12,Do I have to go to a specific hospital or can I choose?,bupa,TRUE,,,,normal
+N13,Am I covered for surgery in a private hospital?,medibank,TRUE,,,,normal
+N14,Is there an excess or co-payment I have to pay myself?,allianz,TRUE,,,,normal
+N15,Can I cancel my policy early and get a refund?,bupa,TRUE,,,,normal
+N16,Is physiotherapy covered under my policy?,medibank,TRUE,,,,normal
+N17,Am I covered for vaccinations like flu or COVID?,allianz,TRUE,,,,normal
+N18,What happens if I need to stay overnight in hospital?,bupa,TRUE,,,,normal
+N19,How long does my policy last and when does it expire?,medibank,TRUE,,,,normal
+N20,What do I do if I lose my membership card?,allianz,TRUE,,,,normal
+N21,Is dental treatment included in my cover?,bupa,TRUE,,,,normal
+N22,Am I covered for glasses or an eye test?,medibank,TRUE,,,,normal
+X01,How long do I have to wait before a pre-existing condition is covered?,medibank,TRUE,,,,cross_provider
+X02,How long do I have to wait before a pre-existing condition is covered?,allianz,TRUE,,,,cross_provider
+X03,What is the waiting period for pregnancy and childbirth?,bupa,TRUE,,,,cross_provider
+X04,What is the waiting period for pregnancy and childbirth?,medibank,TRUE,,,,cross_provider
+X05,What is the maximum benefit I can get per prescription item?,allianz,TRUE,,,,cross_provider
+X06,What is the maximum benefit I can get per prescription item?,bupa,TRUE,,,,cross_provider
+X07,What is the yearly limit on pharmaceutical benefits?,medibank,TRUE,,,,cross_provider
+X08,How much of the doctor's fee do I get back - all of it or a percentage?,allianz,TRUE,,,,cross_provider
+X09,Is there a limit on how many ambulance trips I can claim per year?,bupa,TRUE,,,,cross_provider
+X10,What is the waiting period for psychiatric treatment?,medibank,TRUE,,,,cross_provider
+X11,How many days do I have to lodge a claim after treatment?,allianz,TRUE,,,,cross_provider
+X12,Is there a waiting period before I can use the policy at all?,bupa,TRUE,,,,cross_provider
+U01,Can I use my OSHC to help pay my student visa application fee?,medibank,FALSE,,,Not addressed - outside the scope of health cover,unanswerable
+U02,Which OSHC provider has the best customer service ratings?,allianz,FALSE,,,Not addressed - comparative information is not in any policy document,unanswerable
+U03,Can I claim a taxi fare to get to my GP appointment?,bupa,FALSE,,,Not addressed in the policy documents,unanswerable
+U04,What is the average waiting time to see a GP in Melbourne?,medibank,FALSE,,,Not addressed - external statistic not in the policy,unanswerable
+U05,Does my cover include veterinary treatment for my pet?,allianz,FALSE,,,Not addressed - outside the scope of health cover,unanswerable
+U06,Can I use my OSHC card to get a discount at the university gym?,bupa,FALSE,,,Not addressed - outside the scope of health cover,unanswerable
