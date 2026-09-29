@@ -1,0 +1,11 @@
+numpy
+pypdf
+pdfplumber
+scikit-learn          # BM25 stop words, tf-idf fallback embedder
+fastapi               # api.py - web API for the frontend
+uvicorn               # runs api.py
+pytest
+reportlab             # tests only: builds the fictional test PDFs
+httpx                 # tests only: API test client
+# optional: only for --embedder st or --reranker cross-encoder
+# sentence-transformers
