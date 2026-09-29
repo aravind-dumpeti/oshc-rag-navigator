@@ -53,7 +53,7 @@ pip install -r requirements.txt
 ```
 data/raw/
   medibank/   Medibank_OSHC_Member_Guide.pdf, Essentials_OSHC_Cover_Summary.pdf
-  allianz/    IMP3314 OSHC Standard Policy WEB.pdf
+  allianz/    IMP3731 OSHC Standard Policy July 2026.pdf
   bupa/       oshc-important-information.pdf, 10311-oshc-brochure.pdf, ...
   government/ Dept of Health OSHC requirements      (optional, provider-neutral)
 ```
@@ -89,14 +89,14 @@ If Bharath (Data) supplies cleaned, labelled chunks instead, put them in `data/c
 | Medibank | Medibank_OSHC_Member_Guide.pdf | all levels | 37 | 220 | 7 |
 | Medibank | Essentials_OSHC_Cover_Summary.pdf | Essentials | 5 | 27 | 8 |
 | Medibank | Medibank_Comprehensive_OSHC_Brochure.pdf (Feb 2026) | Comprehensive | 16 | 74 | 20 |
-| Allianz | IMP3314 OSHC Standard Policy WEB.pdf | Standard | 13 | 111 | 6 |
+| Allianz | IMP3731 OSHC Standard Policy July 2026.pdf (effective 1 July 2026; replaces the older IMP3314 edition) | Standard | 32 | 119 | 6 |
 | Bupa | oshc-important-information.pdf | all levels | 12 | 133 | 6 |
 | Bupa | 10311-oshc-brochure.pdf | all levels | 9 | 72 | 8 |
 | Bupa | Overseas_Student_Health_Cover-product-info.pdf | all levels | 4 | 33 | 0 |
 | Government | DoH_OSHC_Fact_Sheet.pdf (Department of Health, Disability and Ageing, 2026) | - | 3 | 19 | 0 |
 | Government | DoH_OSHC_Explanatory_Guidelines.pdf (about 2020) | - | 18 | 128 | 0 |
 
-In total: 117 pages, 872 chunks. The explanatory guidelines are about 2020 (they cite the 2018 Rules), so specific rules may have changed since. The 2026 fact sheet is the current government summary; treat the guidelines' age as a stated limitation. The Word copies of the government documents are kept in `WIL PROJECT/extra_word_copies/` and are not indexed.
+In total: 136 pages, 880 chunks. The Allianz policy was updated on 29 Sep to the edition effective 1 July 2026 (IMP3731, sourced by Bharath from allianzcare.com.au): the older IMP3314 edition was laid out as two-page spreads and still listed limits that applied "before 1 January 2023". Retrieval on the development check is unchanged (14/14). The explanatory guidelines are about 2020 (they cite the 2018 Rules), so specific rules may have changed since. The 2026 fact sheet is the current government summary; treat the guidelines' age as a stated limitation. The Word copies of the government documents are kept in `WIL PROJECT/extra_word_copies/` and are not indexed.
 
 These counts are at chunk size 500. Every PDF has a text layer, so no OCR is needed.
 
@@ -134,14 +134,14 @@ r = rp.run_query("Is physiotherapy covered?", provider="medibank", top_k=5)
 # r = {
 #   "answer":    "...[1]...",
 #   "refused":   False,
-#   "refusal_reason": None | "low_retrieval_score" | "model_declined",
+#   "refusal_reason": None | "low_retrieval_score" | "model_declined" | "recommendation_request" | "small_talk",
 #   "chunks":    retrieved, rank order: [{"chunk_id","provider","document","page","text","score"}, ...]
 #   "sources":   only the chunks the answer cites, plus "section" and "n"   <- show these in the UI
 #   "citations": [1, 3],
 #   "grounded":  True,     # False = the answer cites nothing; show a warning
 #   "verified":  True,     # cites something AND every $ / % / number in the answer is in the cited text
 #   "unverified_numbers": [],          # e.g. ["$50"] if the model wrote a figure its sources don't contain
-#   "cited_providers": ["medibank"], "mixed_providers": False,   # attribution check
+#   "cited_providers": ["medibank"], "mixed_providers": False,   # attribution check (Department of Health doesn't count as a second insurer)
 #   "standalone_question": None,       # how a follow-up was understood, when history is given
 #   "repaired_from": "...",            # only present if the first answer had a wrong figure and was corrected
 #   refusal_reason can also be "recommendation_request" ("which insurer is best?")
@@ -301,6 +301,20 @@ After adding the 3 new documents (9 in total, v3.6), the keyword-style build sti
 Query expansion gives the largest gain: students write "script", "paramedics" and "back home", while the policies say "prescription medicine", "ambulance" and "pre-existing condition". Hybrid retrieval beats dense-only by one question. Tables and neighbour chunks make no difference on this small set; they are aimed at answer quality, which `--answers` checks. The remaining miss ("Do I have to wait before I can go to a GP?") needed a table cell that reads "None"; v3.3 rewrites that table as sentences.
 
 Answer check (`--answers`, llama3.2, v3.2, team laptop): 9/14 passed the automatic string check at 5.1 s per answer. Read by hand, 11/14 were correct: two "fails" were right answers worded differently, and the check now accepts those wordings. The three real errors were a policy-length assumption (pregnancy), an incomplete answer (the claim deadline's two years) and the GP table. v3.3 targets all three. One correct answer ("$30") was flagged only because it cited the wrong passage number, which citation correction now handles. Re-run after any pipeline change, and record results before and after.
+
+**v3.9 (29 Sep, with the website). Answer side only; ingestion, retrieval and the index are unchanged, so no rebuild is needed.**
+- *Small talk* ("thanks", "are you sure?", "you have enough info right") gets a fixed reply (`refusal_reason = "small_talk"`). Before, the follow-up rewriter turned "you have enough info right" into "What is the purpose of OSHC?" and the model answered a question nobody asked.
+- *Meta sentences* the model sometimes opens with ("You have enough information to answer the question.", "Based on the passages,") are removed.
+- *Waiting periods*: the answer to "I had asthma before I came. Can I claim for it?" opened with "No, you cannot claim" when Allianz's policy only says no claims *during* a 12-month waiting period. First try: an extra prompt rule (rule 11). The before/after check showed no regression but also no effect: 11/14 both times, and llama3.2 still opened with "No". It was removed, so the prompt is exactly the validated v3.7 wording. Instead, a targeted repair (`needs_waiting_repair`, like the existing figure repair) asks the model once to rewrite the first sentence, but only when the answer opens with a flat "No", the question isn't about waiting itself, and the cited passages say the restriction applies during a waiting period. The repair is kept only if it no longer opens with "No", still cites a source and every figure verifies. The development check now uses that exact question and fails an answer starting with "No". Lesson, again: a 3B model follows a focused "fix this" request much better than an extra general rule.
+- *Unsupported "No"*: the first real evaluation run showed only 3 of 6 unanswerable questions refused. The other three got a confident "No", e.g. "Does my cover include veterinary treatment for my pet?" → "No. Dental treatment, including veterinary treatment for pets, is not covered" (an invented sentence). `unsupported_no` turns a flat "No" into the helpful "not in your documents" reply when none of the question's key words (vets, pets, gym…) appear in the cited passages. A "No" the documents actually state (non-urgent ambulance, waiting periods) is kept. Re-run evaluate.py to measure the change in correct-refusal rate.
+- *"It depends"*: "Yes [1][2]. If your policy is 2 years or longer, no waiting; if it is shorter, 12 months" opened with a misleading bare "Yes". When a bare Yes/No is followed by an answer that depends on a condition (two "if" clauses, or "if … otherwise/shorter/longer"), the lead becomes "It depends [1][2]." Citations are kept; nothing else is changed. It's a text rule, not a prompt rule (see the v3.8 lesson).
+- *Glossary*: "non-emergency transport" now also searches the policies' own wording ("immediate professional attention is not required", "general patient transportation", "discharge"). Medibank's answer is on Member Guide p.25; before, the model said it wasn't in the documents.
+- *After the Allianz update (July 2026 edition)*: the asthma answer became "Yes, you can claim for asthma" with no mention of the 12-month wait, misleading in the other direction. `missing_waiting_period` asks the model once to add the waiting period when the question is about a pre-existing condition, a retrieved passage states the waiting-period rule, and the answer never mentions waiting. The fix is kept only if it mentions the wait, cites a source and every figure verifies. The "It depends" rule was also tightened: it only rewrites a bare "Yes." / "No [1]." (it had turned "Yes, there is a deadline…" into "It depends. there is…").
+- *Honest refusals after the update*: Allianz "How many days do I have to lodge a claim?" and "Is mental health treatment covered?" are now refused with the Allianz phone number. Neither Allianz edition states a claim time limit, and psychiatric care appears only in the waiting-period rules, so "not in your documents" is the correct answer (gold-set note for Evaluation).
+- The pregnancy development check now accepts an answer that states the condition it depends on ("2 years") instead of requiring the word "pregnancy".
+- *Strict grounding* (`OSHC_STRICT_GROUNDING`, on by default): after every repair has been tried, an answer that cites nothing, or states a figure its sources don't contain, is replaced by the "not in your documents" reply with the insurer's number (`refusal_reason = "unsupported_answer"`). Before, it was shown with a "treat with care" warning a student could miss. If only some sentences carry an unsupported figure, just those sentences are removed and the rest is kept, as long as what remains still cites a source and verifies. (The first strict version refused Allianz "Am I covered for vaccinations?" outright, although page 10 covers approved vaccinations: one bad sentence cost a correct answer.) Two helpers keep this from over-refusing: an uncited answer whose figures all appear in one retrieved passage is cited to that passage automatically (e.g. "the number is 1800 888 942"), and the model's own written page references ('on page 1 of the "….pdf" document') are removed, because the checked [n] citation replaces them.
+- `mixed_providers` no longer counts a Department of Health page as a second insurer; "000" is not treated as a figure to verify.
+- The API adds `retrieved` (passages per insurer, for the website's "whose documents it read" bar), `lock_provider`, and `GET /evaluation`, which reads `results/` for the website's Test results tab.
 
 ## 9. Design choices worth mentioning in the report
 
