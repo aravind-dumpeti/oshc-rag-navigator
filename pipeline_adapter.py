@@ -45,7 +45,7 @@ def query(question: str, provider: Optional[str] = None, top_k: int = 5,
         return _mock_query(question, provider, top_k)
 
     import rag_pipeline as rp
-    r = rp.run_query(question, provider=provider, top_k=top_k)
+    r = rp.run_query(question, provider=provider, top_k=top_k, chunk_size=chunk_size)
     return PipelineResponse(
         answer=r["answer"],
         retrieved=[RetrievedChunk(**c) for c in r["chunks"]],
