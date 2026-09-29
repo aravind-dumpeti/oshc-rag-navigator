@@ -129,6 +129,7 @@ def test_parse_citations():
 
 
 def test_sources_and_grounding(rp, monkeypatch):
+    monkeypatch.setitem(rp.SETTINGS, "strict_grounding", False)   # tests the flags themselves
     r = rp.run_query("ambulance", provider="bupa", top_k=3)
     assert r["citations"] == [1] and r["grounded"]
     assert r["sources"][0]["chunk_id"] == r["chunks"][0]["chunk_id"]
@@ -176,6 +177,7 @@ def test_verify_numbers():
 
 
 def test_verified_flag(rp, monkeypatch):
+    monkeypatch.setitem(rp.SETTINGS, "strict_grounding", False)   # tests the flags themselves
     r = rp.run_query("ambulance", provider="bupa", top_k=3)
     assert r["verified"] and r["unverified_numbers"] == []
     monkeypatch.setattr(rp, "generate", lambda m: "It costs $999 [1].")
@@ -273,6 +275,7 @@ def test_repair_fixes_wrong_figure(rp, monkeypatch):
 
 
 def test_repair_kept_only_if_better(rp, monkeypatch):
+    monkeypatch.setitem(rp.SETTINGS, "strict_grounding", False)   # tests the flags themselves
     replies = iter(["It costs $999 [1].", "It costs $777 and $888 [1]."])
     monkeypatch.setattr(rp, "generate", lambda m: next(replies))
     r = rp.run_query("ambulance", provider="bupa", top_k=3)
@@ -516,3 +519,141 @@ def test_prompt_rules():
     assert "give the answer for each case" in rp.SYSTEM_PROMPT
     assert "don't mention the specific condition by name" in rp.SYSTEM_PROMPT
     assert not rp.is_refusal("GP visits are covered [1]. The documents don't mention stomach pain by name.")
+
+
+# ---------------------------------------------------------------- website
+
+def test_website_and_baseline(rp):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+    import api
+    importlib.reload(api)
+    client = TestClient(api.app)
+    page = client.get("/")
+    assert page.status_code == 200 and "OSHC Navigator" in page.text and "/ask/stream" in page.text
+    base = client.post("/ask", json={"question": "Is ambulance covered?", "baseline": True}).json()
+    assert base["provider"] is None and "chunks" not in base
+    mine = client.post("/ask", json={"question": "Is ambulance covered?", "provider": "bupa"}).json()
+    assert mine["provider"] == "bupa"
+
+
+def test_emergency_number_not_flagged():
+    import rag_pipeline as rp
+    assert rp.verify_numbers("Call 000 in an emergency [1].", ["Ambulance is covered."]) == []
+
+
+def test_small_talk_is_not_turned_into_a_question(rp):
+    r = rp.run_query("you have enough info right", provider="bupa")
+    assert r["refusal_reason"] == "small_talk" and r["sources"] == []
+    assert not rp.is_small_talk("Is ambulance covered?")
+    assert not rp.is_small_talk("Hi, is dental covered?")
+
+
+def test_meta_sentence_stripped():
+    import rag_pipeline as rp
+    assert rp.strip_meta("You have enough information to answer the question. Yes [1].") == "Yes [1]."
+    assert rp.strip_meta("Yes, you are covered [1].") == "Yes, you are covered [1]."
+
+
+def test_evaluation_endpoint_never_invents_results(tmp_path, monkeypatch):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+    import api
+    monkeypatch.setattr(api, "HERE", str(tmp_path))
+    client = TestClient(api.app)
+    r = client.get("/evaluation").json()
+    assert r["available"] is False and r["modes"] == []
+    (tmp_path / "results").mkdir()
+    (tmp_path / "results" / "metrics.csv").write_text(
+        "mode,questions,provider_leak_rate_%\nunfiltered,4,75.0\nfiltered,4,0.0\n")
+    r = client.get("/evaluation").json()
+    assert r["available"] and r["modes"][0]["provider_leak_rate_%"] == 75.0
+
+
+def test_waiting_period_is_not_a_flat_no():
+    import rag_pipeline as rp
+    src = ["You cannot claim for any treatment you receive while a waiting period applies "
+           "to your policy if the treatment arises from a pre-existing condition."]
+    assert rp.needs_waiting_repair("I had asthma before. Can I claim for it?", "No [1]. You cannot claim.", src)
+    # a correct "No" is left alone: the question is about waiting itself ...
+    assert not rp.needs_waiting_repair("Do I have to wait before I can see a GP?", "No, you don't [1].", src)
+    # ... or the sources say nothing about a waiting period
+    assert not rp.needs_waiting_repair("Will Bupa pay for a non-urgent ambulance?", "No [1].",
+                                       ["Non-emergency ambulance transport is not covered."])
+    assert "A waiting period delays cover" not in rp.SYSTEM_PROMPT   # prompt stays as validated in v3.7
+
+
+def test_flat_no_about_something_the_documents_never_mention(rp, monkeypatch):
+    assert rp.unsupported_no("Does my cover include veterinary treatment for my pet?", "No [1].",
+                             ["Dental treatment is not covered unless it meets the MBS."])
+    # a "No" the passages actually talk about is kept
+    assert not rp.unsupported_no("Will Bupa pay if a non-urgent ambulance takes me home?", "No [1].",
+                                 ["We do not pay for non-urgent ambulance transport home."])
+    assert not rp.unsupported_no("Is my pet covered?", "Yes, see [1].", ["nothing"])
+    # end to end: the model's guess becomes the helpful refusal
+    monkeypatch.setattr(rp, "generate", lambda m: "No [1].")
+    r = rp.run_query("Does my cover include veterinary treatment for my pet?", provider="bupa")
+    assert r["refused"] and r["refusal_reason"] == "unsupported_no" and r["repaired_from"] == "No [1]."
+
+
+def test_bare_yes_before_a_condition_becomes_it_depends():
+    import rag_pipeline as rp
+    t = "Yes [1][2]. If your policy is 2 years or longer, there is no waiting period; if it is shorter, 12 months [3]."
+    assert rp.soften_bare_lead(t).startswith("It depends [1][2]. If your policy")
+    for keep in ("Yes, the paramedics' bill will be paid [1].", "No, Bupa will not pay for non-urgent transport [1]."):
+        assert rp.soften_bare_lead(keep) == keep
+
+
+def test_non_emergency_uses_the_policy_wording():
+    import rag_pipeline as rp
+    assert "immediate professional attention not required" in rp.expand_query("Is non-emergency transport covered?")
+
+
+def test_it_depends_only_for_a_bare_yes():
+    import rag_pipeline as rp
+    t = "Yes, there is a deadline for getting money back. [3] If you haven't paid, if not, they pay the provider."
+    assert rp.soften_bare_lead(t) == t
+
+
+def test_pre_existing_answer_must_mention_the_wait():
+    import rag_pipeline as rp
+    ev = ["You cannot claim for any treatment you receive while a waiting period applies "
+          "to your policy if the treatment arises from a pre-existing condition."]
+    q = "I had asthma before I came to Australia. Can I claim for it?"
+    assert rp.missing_waiting_period(q, "Yes, you can claim for asthma [1].", ev)
+    assert not rp.missing_waiting_period(q, "Yes, after the 12-month waiting period [1].", ev)
+    assert not rp.missing_waiting_period("Is dental covered?", "Yes [1].", ev)
+
+
+def test_placeholder_and_recommendation_rewrite(rp, monkeypatch):
+    monkeypatch.setattr(rp, "generate", lambda m: "The contribution is $30 [n] [1].")
+    r = rp.run_query("How much does a script cost?", provider="bupa")
+    assert "[n]" not in r["answer"]
+    called = []
+    monkeypatch.setattr(rp, "condense_question", lambda q, h: called.append(q) or "What is OSHC?")
+    r = rp.run_query("Which insurer is better?", provider="bupa",
+                     history=[{"role": "user", "content": "Is dental covered?"}, {"role": "assistant", "content": "Yes [1]."}])
+    assert r["refusal_reason"] == "recommendation_request" and not called and r["standalone_question"] is None
+
+
+def test_uncited_figure_gets_its_source(rp, monkeypatch):
+    monkeypatch.setattr(rp, "generate", lambda m: "The waiting period is 6 months.")
+    r = rp.run_query("How long is the waiting period for pre-existing conditions?", provider="allianz")
+    assert r["citations"] and r["verified"] and r["sources"][0]["provider"] == "allianz"
+    # a figure that is in no passage is never shown: the answer becomes "not in your documents"
+    monkeypatch.setattr(rp, "generate", lambda m: "The waiting period is 8 months.")
+    r = rp.run_query("How long is the waiting period for pre-existing conditions?", provider="allianz")
+    assert r["refused"] and r["refusal_reason"] == "unsupported_answer"
+    assert r["repaired_from"] == "The waiting period is 8 months."
+
+
+def test_answer_without_any_source_is_not_shown(rp, monkeypatch):
+    monkeypatch.setattr(rp, "generate", lambda m: "Yes, that is covered.")
+    r = rp.run_query("Is ambulance covered?", provider="bupa")
+    assert r["refused"] and r["refusal_reason"] == "unsupported_answer"
+
+
+def test_unsupported_sentence_dropped_rest_kept(rp, monkeypatch):
+    monkeypatch.setattr(rp, "generate", lambda m: "Ambulance transport is covered [1]. It costs $999 per trip [1].")
+    r = rp.run_query("ambulance", provider="bupa", top_k=3)
+    assert not r["refused"] and "$999" not in r["answer"] and r["verified"] and r["citations"]

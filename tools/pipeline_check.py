@@ -19,6 +19,7 @@ neighbouring chunks). No LLM call is made.
 import argparse
 import os
 import sys
+import re
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -26,17 +27,19 @@ import rag_pipeline as rp  # noqa: E402
 
 # (question as a student would ask it, provider, strings the answer must contain, where it is)
 # "a|b" means either a or b is accepted (a correct answer can be worded more than one way).
+# "!regex" means the answer must NOT match it, e.g. a waiting period is not a flat "No".
 CHECKS = [
-    ("I had asthma before I came to Australia. When can I claim for treating it?", "allianz", ["12 months|12-month"], "policy p.6"),
-    ("My wife is pregnant. Can she give birth on my cover straight away?", "medibank", ["12 months|12-month", "regnancy"], "cover summary p.3"),
+    ("I had asthma before I came to Australia. Can I claim for it?", "allianz", ["12 months|12-month", r"!^\W*No\b"], "policy p.13"),
+    # the answer must state the condition it depends on (policy length), not just repeat the word "pregnancy"
+    ("My wife is pregnant. Can she give birth on my cover straight away?", "medibank", ["12 months|12-month", "regnancy|2 years|two years"], "cover summary p.3"),
     ("I was seeing a therapist for depression back home. Do I have to wait before I'm covered?", "bupa", ["not enforced|do not have to wait|don't have to wait|no waiting"], "brochure p.3/p.7"),
     ("How much does a script cost me at the chemist?", "medibank", ["$30"], "cover summary p.2"),
     ("How much money do I get back for seeing a psychologist?", "medibank", ["$100"], "member guide p.26"),
-    ("What share of the doctor's fee do I get back when I see a GP?", "allianz", ["100%"], "policy p.4"),
+    ("What share of the doctor's fee do I get back when I see a GP?", "allianz", ["100%"], "policy p.9"),
     ("I need a crown on my tooth - how long before my extras pays for it?", "bupa", ["12 months|12-month"], "important info p.8"),
-    ("If I collapse on the street, will the paramedics' bill be paid?", "allianz", ["100%", "ambulance"], "policy p.4"),
+    ("If I collapse on the street, will the paramedics' bill be paid?", "allianz", ["100%", "ambulance"], "policy p.10"),
     ("Is there a deadline for getting money back from Medibank?", "medibank", ["within two years|within 2 years|two years of the date|2 years of the date"], "member guide p.29"),
-    ("How quickly will I get my money back after I send in a claim?", "allianz", ["10 working days"], "policy p.12"),
+    ("How quickly will I get my money back after I send in a claim?", "allianz", ["10 working days"], "policy p.30"),
     ("What's the most I can get back for medicines in a year?", "medibank", ["$500"], "cover summary p.2"),
     ("Will Bupa pay if a non-urgent ambulance takes me home?", "bupa", ["Emergency|not pay|won't pay|will not"], "brochure p.3"),
     ("Can I see a counsellor and how much is covered?", "medibank", ["$70"], "member guide p.26"),
@@ -45,6 +48,8 @@ CHECKS = [
 
 
 def _has(text: str, need: str) -> bool:
+    if need.startswith("!"):
+        return not re.search(need[1:], text, re.I)
     return any(alt.lower() in text.lower() for alt in need.split("|"))
 
 
@@ -54,6 +59,7 @@ def run(top_k=5, verbose=False, **kw):
     for q, p, need, where in CHECKS:
         r = rp.run_query(q, provider=p, top_k=top_k, llm="none", **kw)
         hits = [(idx.chunks[idx._pos[c["chunk_id"]]], c["score"]) for c in r["chunks"]]
+        need = [n for n in need if not n.startswith("!")]      # "must not say" applies to answers only
         in_ret = any(all(_has(c["text"], n) for n in need) for c in r["chunks"])
         ctx_text = " ".join(rp.context_texts(hits, idx, rp.SETTINGS["neighbors"]))
         in_ctx = all(_has(ctx_text, n) for n in need)

@@ -112,6 +112,9 @@ SETTINGS = {
     "guard_recommendations": _env("OSHC_GUARD_RECOMMENDATIONS", True, bool),
     # If an answer states a figure that is not in its sources, ask the LLM once to fix it.
     "repair": _env("OSHC_REPAIR", True, bool),
+    # An answer with no citation, or with a figure its sources don't contain, is
+    # replaced by the "not in your documents" reply (after repair has been tried).
+    "strict_grounding": _env("OSHC_STRICT_GROUNDING", True, bool),
 
     # --- models ----------------------------------------------------------
     "embedder":        _env("OSHC_EMBEDDER", "ollama"),       # ollama | st | tfidf
@@ -187,7 +190,8 @@ QUERY_GLOSSARY = {
     r"\b(partner|wife|husband|spouse|child|kids?|family|dependants?)\b": "dependant couple family membership",
     r"\b(travel|interstate|another state|overseas)\b": "travel Australia-wide",
     r"\b(vaccin\w*|jab|flu shot|covid)\b": "vaccination immunisation",
-    r"\b(not urgent|non.?urgent|non.?emergency|take me home)\b": "non-emergency transport emergency",
+    r"\b(not urgent|non.?urgent|non.?emergency|take me home)\b":
+        "non-emergency transport immediate professional attention not required general patient transportation discharge",
     r"\bexcess\b": "excess co-payment",
     r"\b(repatriat\w*|fly home|sent home)\b": "repatriation",
 }
@@ -265,7 +269,7 @@ RECOMMENDATION_REPLY = (
 # copied from the insurer's own PDF; contact_for() re-checks that it is still in
 # the indexed text of that document before using it, so a stale entry is never shown.
 CONTACTS = {
-    "allianz": ("13 OSHC (13 67 42)", "13 67 42", "IMP3314 OSHC Standard Policy WEB.pdf"),
+    "allianz": ("13 OSHC (13 67 42)", "13 67 42", "IMP3731 OSHC Standard Policy July 2026.pdf"),
     "bupa": ("1800 888 942", "1800 888 942", "oshc-important-information.pdf"),
     "medibank": ("134 148", "134 148", "Essentials_OSHC_Cover_Summary.pdf"),
 }
@@ -298,11 +302,127 @@ _QUANTITY_Q_RE = re.compile(
     r"\b(how (much|many|long|soon|quickly|often)|deadline|time limit|maximum|minimum|the most|"
     r"limit|cost|price|percentage|what share)\b", re.I)
 
+WAITING_REPAIR_PROMPT = """Your answer starts with a plain "No", but the passages say this can't be claimed only while a waiting period applies. Rewrite the answer so that the first sentence says it can be claimed after the waiting period, then give how long the waiting period is and when it starts, with [n] citations. Keep any other conditions. Reply with the corrected answer only."""
+
+# "No, you can't claim for X" when the policy only says "not during the waiting period".
+_FLAT_NO_RE = re.compile(r"^\W*(no\b|you (cannot|can not|can't)\b|(it|this|that) (is|isn't|is not) not covered)", re.I)
+_WAIT_Q_RE = re.compile(r"\b(wait|waiting)\b", re.I)
+_WAIT_RULE_RE = re.compile(r"(while|during) (a|the|any) waiting period|waiting period[^.]{0,80}pre-existing|"
+                           r"pre-existing[^.]{0,120}waiting period", re.I)
+
+
+WAITING_ADD_PROMPT = """The passages say a waiting period applies to pre-existing conditions, but your answer doesn't mention it. Rewrite the answer so the first sentence says the condition can be claimed after the waiting period, then give how long the waiting period is and when it starts, with [n] citations. Reply with the corrected answer only."""
+
+_PREEXISTING_Q_RE = re.compile(r"pre-?existing|before (i|we) (came|arrived|moved|got here)|back home|already had|"
+                               r"had .{0,40} before|existing (illness|condition)", re.I)
+
+
+def missing_waiting_period(question: str, answer: str, evidence: List[str]) -> bool:
+    """The other half of the waiting-period problem: "Yes, you can claim for asthma"
+    with no word about the 12-month wait the policy puts on pre-existing conditions."""
+    return (bool(_PREEXISTING_Q_RE.search(question)) and not re.search(r"\bwait", answer, re.I)
+            and any(_WAIT_RULE_RE.search(t) for t in evidence))
+
+
+def needs_waiting_repair(question: str, answer: str, evidence: List[str]) -> bool:
+    """A waiting period delays cover; it doesn't remove it. True when the answer opens
+    with a flat "No" to a can-I-claim question although its sources only rule the
+    claim out during a waiting period. Questions that ask about waiting itself
+    ("Do I have to wait...?") are left alone - "No" is a fine answer there."""
+    return (bool(_FLAT_NO_RE.match(answer)) and not _WAIT_Q_RE.search(question)
+            and any(_WAIT_RULE_RE.search(t) for t in evidence))
+
+
+# Words too general to show the passages are about the thing asked.
+_GENERIC_Q_WORDS = set("""claim claims claimed cover covered covers coverage oshc policy insurance insurer use using
+pay paid get australia australian student students treatment need does include includes card bupa medibank
+allianz nib health help want anything money back able allowed came come going take takes make""".split())
+
+
+def question_terms(question: str) -> List[str]:
+    _tokens("")                                     # loads the stop-word list
+    return [w for w in re.findall(r"[a-z][a-z'-]+", question.lower())
+            if len(w) >= 3 and w not in (_STOP or ()) and w not in _GENERIC_Q_WORDS]
+
+
+def unsupported_no(question: str, answer: str, evidence: List[str]) -> bool:
+    """True when the answer is a flat "No" about something its cited passages never
+    mention ("Does my cover include veterinary treatment?" -> "No [1]" citing
+    passages with no word about vets or pets). A "No" the documents don't state is
+    a guess, so it becomes the helpful "not in your documents" reply instead."""
+    if not _FLAT_NO_RE.match(answer):
+        return False
+    terms = question_terms(question)
+    text = " ".join(evidence).lower()
+    return bool(terms) and not any(t[:5] in text for t in terms)
+
+
 MISSING_FIGURE_PROMPT = """The question asks for an amount, a time period or a limit, but your answer does not state one. Give it exactly as written in the passages, with its [n] citation. If the passages do not give it, say so. Reply with the corrected answer only."""
 
 
 def is_recommendation_request(question: str) -> bool:
     return bool(_RECOMMEND_RE.search(question))
+
+
+# Chat that isn't a policy question ("thanks", "are you sure?", "you have enough info
+# right"). Without this, the follow-up rewriter turns it into an invented question
+# and the model answers something the student never asked.
+_SMALL_TALK_RE = re.compile(
+    r"^\s*(hi|hello|hey|thanks?( you)?|thank you|thx|cheers|ok(ay)?|cool|great|nice|perfect|got it|"
+    r"bye|goodbye|are you sure|you sure|really|is that (right|correct|true)|"
+    r"(do )?you (have|got) enough (info|information|data|details)|who are you|what can you do|"
+    r"what are you|how do you work)[\s,!.?]*(right|mate|then|thanks)?[\s!.?]*$", re.I)
+
+SMALL_TALK_REPLY = (
+    "I'm OSHC Navigator. I answer questions about your Overseas Student Health Cover using only "
+    "your insurer's policy documents, and every answer shows the page it came from - click a "
+    "number like [1] to read the exact passage and check it yourself. If the documents don't "
+    "cover something, I'll say so rather than guess. What would you like to know about your cover?")
+
+
+def is_small_talk(question: str) -> bool:
+    return len(question) <= 60 and bool(_SMALL_TALK_RE.match(question))
+
+
+# Sentences the model sometimes adds about its own process instead of answering.
+_META_RE = re.compile(
+    r"^\s*((you|i) have enough information( to answer( (the|this|your) question)?)?[^.]*\.\s*|"
+    r"(based on|according to|from) the (provided |given )?passages,?\s*)", re.I)
+
+
+_BARE_LEAD_RE = re.compile(r"^\W*(yes|no)\s*((?:\[\d+\]\s*)*)[.!]\s+(?=\S)", re.I)
+
+
+def soften_bare_lead(text: str) -> str:
+    """"Yes [1]. If your policy is 2 years or longer, no waiting; if it is shorter,
+    12 months." A bare Yes/No in front of an answer that depends on a condition
+    is misleading - the student stops reading at "Yes". Such a lead becomes
+    "It depends [1]." The citations are kept; nothing else is changed."""
+    m = _BARE_LEAD_RE.match(text)
+    if not m:
+        return text
+    rest = text[m.end():]
+    if len(re.findall(r"\bif\b", rest, re.I)) < 2 and not re.search(r"\bif\b.*\b(otherwise|shorter|longer|less than|more than)\b", rest, re.I):
+        return text
+    cites = m.group(2).strip()
+    return f"It depends{(' ' + cites) if cites else ''}. " + rest
+
+
+_INLINE_REF_RE = re.compile(
+    r"\s*(?:,?\s*(?:which is |as stated |as mentioned )?(?:on|in|at) page \d+ of (?:the )?[\"'“][^\"'”]{3,80}\.pdf[\"'”](?: document)?"
+    r"(?:,? under the (?:section|heading) [\"'“][^\"'”]{1,60}[\"'”])?)", re.I)
+
+
+def strip_inline_refs(text: str) -> str:
+    """'...on page 1 of the "oshc-important-information.pdf" document, under the section
+    "Overseas Student".' The model's own page reference can be wrong; the [n]
+    citation (checked against the passage) is what the student should rely on."""
+    return _INLINE_REF_RE.sub("", text)
+
+
+def strip_meta(text: str) -> str:
+    out = _META_RE.sub("", text, count=1)
+    return (out[:1].upper() + out[1:]) if out and out != text else text
 
 
 # ==========================================================================
@@ -1404,6 +1524,8 @@ def verify_numbers(answer_text: str, evidence: List[str]) -> List[str]:
             continue
         if re.fullmatch(r"\d{4}", n) and n.startswith(("19", "20")):
             continue          # a year in a date
+        if n == "000":
+            continue          # Australia's emergency number, not a policy figure
         bad.append(n)
     return sorted(set(bad))
 
@@ -1435,8 +1557,15 @@ def retrieve(question: str, provider: Optional[str] = None, history: Optional[Li
     provider = normalise_provider(provider)
     llm = s["llm"]
 
+    if is_small_talk(question):
+        return {"t0": t0, "question": question, "standalone": question, "provider": provider,
+                "switched": False, "note": None, "search_query": question, "hits": [], "texts": [],
+                "idx": load_index(s.get("chunk_size"), s.get("chunk_overlap")), "settings": s,
+                "reason": "small_talk", "messages": None}
+
     standalone = question
-    if history and llm != "none":
+    # "which insurer is best?" gets a fixed reply, so there is nothing to rewrite
+    if history and llm != "none" and not (s["guard_recommendations"] and is_recommendation_request(question)):
         standalone = condense_question(question, history)
 
     note = None
@@ -1507,6 +1636,8 @@ def finish(ctx: dict, answer_text: Optional[str]) -> dict:
     llm, reason = s["llm"], ctx["reason"]
     if reason == "recommendation_request":
         answer_text = RECOMMENDATION_REPLY
+    elif reason == "small_talk":
+        answer_text = SMALL_TALK_REPLY
     elif reason:
         answer_text = REFUSAL_TEXT
     elif llm == "none":
@@ -1514,6 +1645,10 @@ def finish(ctx: dict, answer_text: Optional[str]) -> dict:
     elif is_refusal(answer_text or ""):
         reason = "model_declined"
     answer_text = (answer_text or "").strip()
+    # a small model sometimes copies the "[n]" placeholder from an instruction
+    answer_text = re.sub(r"\s*\[n\]", "", answer_text).strip()
+    if not reason and llm != "none":
+        answer_text = soften_bare_lead(strip_meta(strip_inline_refs(answer_text)))
     contact = None
     if reason in ("low_retrieval_score", "model_declined"):
         answer_text, contact = helpful_refusal(ctx["provider"], idx)
@@ -1523,6 +1658,15 @@ def finish(ctx: dict, answer_text: Optional[str]) -> dict:
     refused = reason is not None
     real_answer = not refused and llm != "none"
     cites = parse_citations(answer_text, len(hits)) if real_answer else []
+    if real_answer and not cites:
+        # The model stated figures but cited nothing ("the number is 1800 888 942").
+        # If a retrieved passage contains every one of those figures, cite it.
+        figs = _numbers(answer_text)
+        for j, t in enumerate(ctx["texts"], 1):
+            if figs and not verify_numbers(" ".join(figs), [t]):
+                cites = [j]
+                answer_text = answer_text.rstrip() + f" [{j}]"
+                break
     sources = [dict(chunks[i - 1], section=hits[i - 1][0].get("section", ""),
                     cover_level=cover_level(hits[i - 1][0]["document"]), n=i) for i in cites]
     evidence = [ctx["texts"][i - 1] for i in cites] if cites else ctx["texts"]
@@ -1555,7 +1699,7 @@ def finish(ctx: dict, answer_text: Optional[str]) -> dict:
         "citations_added": sorted(set(added)),
         "contact": contact,
         "cited_providers": cited_providers,
-        "mixed_providers": len(cited_providers) > 1,
+        "mixed_providers": len(set(cited_providers) - SHARED_PROVIDERS) > 1,   # government rules apply to all
         "provider": ctx["provider"],
         "refusal_reason": reason,
         "note": ctx["note"],
@@ -1590,7 +1734,7 @@ def run_query(question: str, provider: Optional[str] = None, top_k: Optional[int
 
     Returns {
       "answer", "refused",
-      "refusal_reason": None | "low_retrieval_score" | "model_declined" | "recommendation_request",
+      "refusal_reason": None | "low_retrieval_score" | "model_declined" | "recommendation_request" | "small_talk" | "unsupported_no" | "unsupported_answer",
       "chunks":   retrieved, rank order, each exactly {"chunk_id","provider","document","page","text","score"}
       "sources":  only the chunks the answer cites, plus "section" and "n"
       "citations": [1, 3],
@@ -1616,9 +1760,52 @@ def run_query(question: str, provider: Optional[str] = None, top_k: Optional[int
 
 
 def _maybe_repair(ctx: dict, result: dict) -> dict:
+    result = _repair(ctx, result)
+    if not result["refused"] and result.get("citations") and ctx["settings"]["llm"] != "none":
+        evidence = [ctx["texts"][i - 1] for i in result["citations"] if i <= len(ctx["texts"])]
+        if unsupported_no(ctx["standalone"], result["answer"], evidence):
+            result = _as_refusal(ctx, result, "unsupported_no")
+    # The rule the whole system rests on: an answer comes from the documents or it is
+    # not given. After every repair attempt, an answer that still cites nothing, or
+    # states a figure its sources don't contain, becomes the honest "not in your
+    # documents" reply instead of being shown with a warning.
+    if (not result["refused"] and ctx["settings"]["llm"] != "none" and SETTINGS["strict_grounding"]
+            and (not result.get("citations") or result.get("unverified_numbers"))):
+        trimmed = _drop_unsupported_sentences(result["answer"], result.get("unverified_numbers") or [])
+        if trimmed and trimmed != result["answer"]:
+            # keep what the documents do support, if anything with a source is left
+            kept = finish(ctx, trimmed)
+            if not kept["refused"] and kept["citations"] and not kept["unverified_numbers"]:
+                kept["repaired_from"] = result.get("repaired_from", result["answer"])
+                return kept
+        result = _as_refusal(ctx, result, "unsupported_answer")
+    return result
+
+
+def _drop_unsupported_sentences(answer: str, bad: List[str]) -> str:
+    """Remove each sentence (or bullet line) that states a figure not found in the sources."""
+    if not bad:
+        return ""
+    keep = []
+    for part in re.split(r"(?<=[.!?])\s+|\n+", answer):
+        if part.strip() and not any(b in part for b in bad):
+            keep.append(part.strip())
+    text = " ".join(keep).strip()
+    return text if len(text) >= 25 else ""
+
+
+def _as_refusal(ctx: dict, result: dict, reason: str) -> dict:
+    text, contact = helpful_refusal(ctx["provider"], ctx["idx"])
+    return dict(result, answer=text, contact=contact, refused=True, refusal_reason=reason,
+                sources=[], citations=[], grounded=True, verified=True, unverified_numbers=[],
+                cited_providers=[], mixed_providers=False, repaired_from=result["answer"])
+
+
+def _repair(ctx: dict, result: dict) -> dict:
     """One self-correction pass when (a) the answer states figures its sources
-    lack, or (b) the question asks 'how much / how long / what deadline' and the
-    answer gives no figure although the passages contain some."""
+    lack, (b) the question asks 'how much / how long / what deadline' and the
+    answer gives no figure although the passages contain some, or (c) the answer
+    says a flat "No" where the sources only exclude the claim during a waiting period."""
     if not (SETTINGS["repair"] and ctx["messages"]) or result["refused"] or ctx["settings"]["llm"] == "none":
         return result
     if not result["unverified_numbers"]:
@@ -1629,6 +1816,26 @@ def _maybe_repair(ctx: dict, result: dict) -> dict:
                 {"role": "user", "content": MISSING_FIGURE_PROMPT}])
             new = finish(ctx, fixed)
             if (_numbers(new["answer"]) and not new["unverified_numbers"]) or new["refused"]:
+                new["repaired_from"] = result["answer"]
+                return new
+        evidence = [ctx["texts"][i - 1] for i in result["citations"]] or ctx["texts"]
+        if missing_waiting_period(ctx["standalone"], result["answer"], ctx["texts"]):
+            fixed = generate(ctx["messages"] + [
+                {"role": "assistant", "content": result["answer"]},
+                {"role": "user", "content": WAITING_ADD_PROMPT}])
+            new = finish(ctx, fixed)
+            if (not new["refused"] and re.search(r"\bwait", new["answer"], re.I) and new["citations"]
+                    and _numbers(new["answer"]) and not new["unverified_numbers"]):
+                new["repaired_from"] = result["answer"]
+                return new
+        if needs_waiting_repair(ctx["standalone"], result["answer"], evidence):
+            fixed = generate(ctx["messages"] + [
+                {"role": "assistant", "content": result["answer"]},
+                {"role": "user", "content": WAITING_REPAIR_PROMPT}])
+            new = finish(ctx, fixed)
+            # keep it only if it no longer opens with "No", still cites, and every figure checks out
+            if (not new["refused"] and not _FLAT_NO_RE.match(new["answer"]) and new["citations"]
+                    and _numbers(new["answer"]) and not new["unverified_numbers"]):
                 new["repaired_from"] = result["answer"]
                 return new
         return result
@@ -1669,8 +1876,8 @@ def stream_query(question: str, provider: Optional[str] = None, **kw):
     repaired = _maybe_repair(ctx, result)
     if repaired is not result or (parts and result["answer"] != streamed.strip()):
         # the UI swaps the streamed text for the final one
-        why = ("figure" if repaired is not result and "repaired_from" in repaired
-               else "not_in_documents" if repaired["refused"] else "updated")
+        why = ("not_in_documents" if repaired["refused"]
+               else "figure" if repaired is not result and "repaired_from" in repaired else "updated")
         yield {"type": "replace", "text": repaired["answer"], "reason": why}
         result = repaired
     yield {"type": "done", "result": result}
