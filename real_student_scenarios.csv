@@ -1,0 +1,13 @@
+scenario_id,provider,scenario,topic,answerable,linked_gold_qid
+S001,medibank,I need to see a GP. What percentage of the MBS fee does my Essentials OSHC pay?,gp,TRUE,R002
+S002,medibank,I need an x-ray ordered outside hospital. What does my Essentials OSHC pay?,radiology,TRUE,R003
+S003,medibank,I have a pre-existing condition. How long is the listed waiting period?,waiting_period,TRUE,R005
+S004,allianz,I had to take an ambulance to hospital in an emergency. What does the policy say?,ambulance,TRUE,R007
+S005,allianz,Can I use the MyHealth app to claim after paying a doctor?,claiming,TRUE,R011
+S006,allianz,I want outpatient physiotherapy. Is it covered by Standard OSHC?,physiotherapy,TRUE,R009
+S007,bupa,I went to a hospital emergency department but was not admitted. What attendance-fee benefit is listed?,emergency_department,TRUE,R014
+S008,bupa,I need an emergency ambulance. Is there a trip limit in the product summary?,ambulance,TRUE,R016
+S009,bupa,Can I lodge my claim through myBupa?,claiming,TRUE,R017
+S010,government,What minimum GP benefit must basic OSHC provide?,minimum_cover,TRUE,R018
+S011,medibank,Tell me the live GP waiting time near RMIT tonight.,live_external_data,FALSE,U001
+S012,allianz,Which insurer has the best reviews this month?,external_comparison,FALSE,U002

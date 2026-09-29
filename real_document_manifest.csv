@@ -1,0 +1,10 @@
+provider,document,pages,sha256,source_path,active_kb,notes
+allianz,IMP3731 OSHC Standard Policy July 2026.pdf,32,babda7c2ec863cababfac4c897e17b5ca6726d3588b0bc41b265e3f5cb5c4677,data/raw/allianz/IMP3731 OSHC Standard Policy July 2026.pdf,TRUE,Real source PDF from uploaded OSHC Navigator repository
+bupa,10311-oshc-brochure.pdf,9,4843b1d20a8fca35e17fc1aaebc759dc118bfca295b395b43ec1937d50be84c0,data/raw/bupa/10311-oshc-brochure.pdf,TRUE,Real source PDF from uploaded OSHC Navigator repository
+bupa,Overseas_Student_Health_Cover-product-info.pdf,4,90dbd29533828b11d9365ea993a1950f86fa96c4210f0c551e5a5d6c378afb92,data/raw/bupa/Overseas_Student_Health_Cover-product-info.pdf,TRUE,Real source PDF from uploaded OSHC Navigator repository
+bupa,oshc-important-information.pdf,12,d45dabd82ac96fdeb8e677756333d38e11ac677c0e845172df493ba396d8906c,data/raw/bupa/oshc-important-information.pdf,TRUE,Real source PDF from uploaded OSHC Navigator repository
+government,DoH_OSHC_Explanatory_Guidelines.pdf,18,7ce459f468d76f3eb80a38db6536c41ef4ea30a511d6ffdb48f734074c84d90f,data/raw/government/DoH_OSHC_Explanatory_Guidelines.pdf,TRUE,Real source PDF from uploaded OSHC Navigator repository
+government,DoH_OSHC_Fact_Sheet.pdf,3,425cbeddba62bd71dea298cb74272f29879390f641664a8ff89112d8e1bf96e1,data/raw/government/DoH_OSHC_Fact_Sheet.pdf,TRUE,Real source PDF from uploaded OSHC Navigator repository
+medibank,Essentials_OSHC_Cover_Summary.pdf,5,4920dd9277bbd7b1c3875435a343cf324c601203e5d71751870c0f2c79456193,data/raw/medibank/Essentials_OSHC_Cover_Summary.pdf,TRUE,Real source PDF from uploaded OSHC Navigator repository
+medibank,Medibank_Comprehensive_OSHC_Brochure.pdf,16,71729ae8159fb482bf178b9eb2b5e01f8aaafbc399cc3e721dee06f441dc1e65,data/raw/medibank/Medibank_Comprehensive_OSHC_Brochure.pdf,TRUE,Real source PDF from uploaded OSHC Navigator repository
+medibank,Medibank_OSHC_Member_Guide.pdf,37,6ca7151567ee2b61f8e6b50340c297d50deb249a013f055ef38f50ed07ec87c7,data/raw/medibank/Medibank_OSHC_Member_Guide.pdf,TRUE,Real source PDF from uploaded OSHC Navigator repository
